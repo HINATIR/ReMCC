@@ -1045,9 +1045,6 @@ private:
         add_rule_spec("211:0:0");
         add_rule_spec("217:0:0");
         add_rule_spec("255:0:0");
-        add_rule_spec("43@8:1:0");
-        add_rule_spec("43@9:43:0");
-        add_rule_spec("182:179:0");
     }
 
     void add_rule_spec(const std::string& spec) {
