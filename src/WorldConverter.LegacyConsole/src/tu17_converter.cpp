@@ -147,7 +147,10 @@ bool write_block_half(std::span<const uint8_t> blocks, int half_offset, std::vec
     return has_non_air;
 }
 
-void write_nibble_half(std::span<const uint8_t> data, size_t offset, std::vector<uint8_t>& out) {
+void write_nibble_half(std::span<const uint8_t> data,
+                       size_t offset,
+                       std::vector<uint8_t>& out,
+                       bool allow_all_ff_marker) {
     std::array<uint8_t, 128> table{};
     std::vector<std::array<uint8_t, 128>> unique_slices;
 
@@ -159,7 +162,7 @@ void write_nibble_half(std::span<const uint8_t> data, size_t offset, std::vector
         const uint8_t first = slice[0];
         const bool uniform = std::all_of(slice.begin(), slice.end(),
                                          [first](uint8_t b) { return b == first; });
-        if (uniform && (first == 0 || first == 0xFF)) {
+        if (uniform && (first == 0 || (allow_all_ff_marker && first == 0xFF))) {
             table[i] = (first == 0) ? 0x80 : 0x81;
             continue;
         }
@@ -566,24 +569,24 @@ std::vector<uint8_t> build_tu17_chunk(const TU17ChunkData& chunk) {
     (void)write_block_half(chunk.blocks, 0, out);
     const bool has_upper_blocks = write_block_half(chunk.blocks, 32768, out);
 
-    // 3. BlockData, SkyLight, BlockLight
-    write_nibble_half(chunk.block_data, 0, out);
+    // 3. BlockData (SparseDataStorage: 0x80 only, never 0x81), SkyLight & BlockLight (SparseLightStorage: 0x80 and 0x81)
+    write_nibble_half(chunk.block_data, 0, out, false);
     if (has_upper_blocks) {
-        write_nibble_half(chunk.block_data, 16384, out);
+        write_nibble_half(chunk.block_data, 16384, out, false);
     } else {
         write_empty_nibble_half(0, out);
     }
 
-    write_nibble_half(chunk.sky_light, 0, out);
+    write_nibble_half(chunk.sky_light, 0, out, true);
     if (has_upper_blocks) {
-        write_nibble_half(chunk.sky_light, 16384, out);
+        write_nibble_half(chunk.sky_light, 16384, out, true);
     } else {
         write_empty_nibble_half(0xFF, out);
     }
 
-    write_nibble_half(chunk.block_light, 0, out);
+    write_nibble_half(chunk.block_light, 0, out, true);
     if (has_upper_blocks) {
-        write_nibble_half(chunk.block_light, 16384, out);
+        write_nibble_half(chunk.block_light, 16384, out, true);
     } else {
         write_empty_nibble_half(0, out);
     }

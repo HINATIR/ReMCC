@@ -27,7 +27,7 @@ Minecraft Java Edition（1.12.2）のワールドデータを、Minecraft: Wii U
 - `src/WorldConverter.GUI` — wxWidgets GUI アプリケーション (`remcc_gui.exe`)
 - `tests/WorldConverter.Tests` — 単体・E2E スモークテスト (`WorldConverter.ModuleSmokeTests`)
 - `third_party/wxWidgets` — wxWidgets 3.2.6（Git サブモジュール）
-- `issue/` — 既知の問題と再現用ワールドデータ
+- `issue/` — 解決済みの不具合記録と検証用ワールドデータ
 
 ## ビルド方法（Windows / MSVC / Ninja）
 
@@ -45,6 +45,6 @@ ctest --test-dir build --output-on-failure
 
 ビルド成果物は `build/Release/remcc_gui.exe` および `build/Release/remcc_cli.exe` に出力されます。
 
-## 既知の問題
+## 修正済みの主な不具合
 
-- [issue/stained_clay_freeze.md](issue/stained_clay_freeze.md) — 黒色の堅焼き粘土（`159:15`）を含むチャンクを読み込むとフリーズ／クラッシュする現象
+- [issue/stained_clay_freeze.md](issue/stained_clay_freeze.md) — 黒色の堅焼き粘土（`159:15`）や黒羊毛（`35:15`）などデータ値 `15` が 1 層全面に並んだチャンクでフリーズ／クラッシュする問題（`SparseDataStorage` への `0x81` 混入を修正済み）
