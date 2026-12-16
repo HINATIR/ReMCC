@@ -1,7 +1,9 @@
 # 本プロジェクトのフォーマット解析および変換仕様の実装は、**MCC Tool Chest のデコンパイル結果**を参考にして構築されています。
 # ReMCC
 
-Minecraft Java Edition（1.12.2）のワールドデータを、Minecraft: Wii U Edition（Legacy Console Edition）向けセーブデータ形式へ変換する C++20 ツールです。MCC Tool Chestのワールド変換のとき、原因不明のクラッシュが多発したため書き換えています。
+Minecraft Java Edition（1.12.2）のワールドデータを、Minecraft: Wii U Edition（Legacy Console Edition）向けセーブデータ形式へ変換する C++20 ツールです。
+
+MCC Tool Chest のワールド変換時に原因不明のクラッシュ／フリーズが多発したため再実装しており、調査の結果、**本家 MCC Tool Chest の `SparseDataStorage`（ブロックデータ値領域）エンコードにおいて、光源（`SparseLightStorage`）専用の全 `0xFF` 省略コード `0x81` を誤って出力してしまうバグ**が原因であると特定しました（1 チャンクの水平 1 層 16×16 がすべてデータ値 `15` のブロック—黒の羊毛や黒の堅焼き粘土など—で埋まると発生し、実機側で範囲外リードおよびヒープバッファオーバーフローを引き起こします。詳細は [issue/stained_clay_freeze.md](issue/stained_clay_freeze.md) を参照）。ReMCC ではこの不具合を修正済みです。
 
 
 ## 主な機能
