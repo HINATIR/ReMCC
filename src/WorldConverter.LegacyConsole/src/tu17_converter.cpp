@@ -128,32 +128,11 @@ bool write_block_half(std::span<const uint8_t> blocks, int half_offset, std::vec
                 const auto group = extract_group64(off_j + off_l + off_k + half_offset, blocks);
                 const auto palette = unique_bytes(group);
 
-                if (palette.size() == 1) {
-                    indices[group_idx].index = 7;
-                    indices[group_idx].multiplier = palette[0];
-                    if (palette[0] != 0) {
-                        has_non_air = true;
-                    }
-                } else if (palette.size() <= 2) {
-                    set_group_index(indices[group_idx], payload, 0);
-                    auto packed = pack_1bit(group, palette);
-                    payload.insert(payload.end(), packed.begin(), packed.end());
-                    has_non_air = true;
-                } else if (palette.size() <= 4) {
-                    set_group_index(indices[group_idx], payload, 1);
-                    auto packed = pack_2bit(group, palette);
-                    payload.insert(payload.end(), packed.begin(), packed.end());
-                    has_non_air = true;
-                } else if (palette.size() <= 16) {
-                    set_group_index(indices[group_idx], payload, 2);
-                    auto packed = pack_4bit(group, palette);
-                    payload.insert(payload.end(), packed.begin(), packed.end());
-                    has_non_air = true;
-                } else {
-                    set_group_index(indices[group_idx], payload, 3);
-                    payload.insert(payload.end(), group.begin(), group.end());
+                if (std::any_of(group.begin(), group.end(), [](uint8_t b) { return b != 0; })) {
                     has_non_air = true;
                 }
+                set_group_index(indices[group_idx], payload, 3);
+                payload.insert(payload.end(), group.begin(), group.end());
                 ++group_idx;
             }
         }
@@ -203,12 +182,292 @@ void write_empty_nibble_half(uint8_t fill_byte, std::vector<uint8_t>& out) {
 
 nbt::NbtList make_compound_list(const std::vector<nbt::NbtCompound>& items) {
     nbt::NbtList list;
-    list.element_type = nbt::TagType::Compound;
+    list.element_type = items.empty() ? nbt::TagType::End : nbt::TagType::Compound;
     list.elements.reserve(items.size());
     for (const auto& item : items) {
         list.elements.push_back(nbt::NbtTag{item});
     }
     return list;
+}
+
+uint8_t block_luminance(uint8_t id) noexcept {
+    switch (id) {
+        case 10:  // Flowing lava
+        case 11:  // Stationary lava
+        case 51:  // Fire
+        case 89:  // Glowstone
+        case 91:  // Jack o'Lantern
+        case 138: // Beacon
+        case 169: // Sea Lantern
+            return 15;
+        case 50:  // Torch
+        case 198: // End Rod
+            return 14;
+        case 62:  // Lit Furnace
+            return 13;
+        case 90:  // Nether Portal
+            return 11;
+        case 74:  // Lit Redstone Ore
+            return 9;
+        case 76:  // Redstone Torch (on)
+        case 130: // Ender Chest
+            return 7;
+        case 117: // Brewing Stand
+        case 120: // End Portal Frame
+        case 122: // Dragon Egg
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+uint8_t block_light_attenuation(uint8_t id) noexcept {
+    switch (id) {
+        case 0:   // Air
+        case 6:   // Sapling
+        case 20:  // Glass
+        case 27:  // Powered Rail
+        case 28:  // Detector Rail
+        case 30:  // Cobweb
+        case 31:  // Tall Grass
+        case 32:  // Dead Bush
+        case 37:  // Dandelion
+        case 38:  // Poppy
+        case 39:  // Brown Mushroom
+        case 40:  // Red Mushroom
+        case 50:  // Torch
+        case 51:  // Fire
+        case 55:  // Redstone Wire
+        case 59:  // Wheat
+        case 63:  // Standing Sign
+        case 64:  // Wooden Door
+        case 65:  // Ladder
+        case 66:  // Rail
+        case 68:  // Wall Sign
+        case 69:  // Lever
+        case 70:  // Stone Pressure Plate
+        case 71:  // Iron Door
+        case 72:  // Wooden Pressure Plate
+        case 75:  // Redstone Torch (off)
+        case 76:  // Redstone Torch (on)
+        case 77:  // Stone Button
+        case 78:  // Snow Layer
+        case 83:  // Sugar Cane
+        case 85:  // Oak Fence
+        case 90:  // Nether Portal
+        case 93:  // Repeater (off)
+        case 94:  // Repeater (on)
+        case 95:  // Stained Glass
+        case 96:  // Wooden Trapdoor
+        case 101: // Iron Bars
+        case 102: // Glass Pane
+        case 104: // Pumpkin Stem
+        case 105: // Melon Stem
+        case 106: // Vines
+        case 107: // Fence Gate
+        case 111: // Lily Pad
+        case 113: // Nether Brick Fence
+        case 115: // Nether Wart
+        case 131: // Tripwire Hook
+        case 132: // Tripwire
+        case 140: // Flower Pot
+        case 141: // Carrots
+        case 142: // Potatoes
+        case 143: // Wooden Button
+        case 147: // Weighted Pressure Plate (Light)
+        case 148: // Weighted Pressure Plate (Heavy)
+        case 149: // Comparator (off)
+        case 150: // Comparator (on)
+        case 157: // Activator Rail
+        case 160: // Stained Glass Pane
+        case 167: // Iron Trapdoor
+        case 171: // Carpet
+        case 175: // Double Plant
+        case 176: // Standing Banner
+        case 177: // Wall Banner
+        case 183: case 184: case 185: case 186: case 187: // Fence Gates
+        case 188: case 189: case 190: case 191: case 192: // Fences
+        case 193: case 194: case 195: case 196: case 197: // Doors
+        case 198: // End Rod
+            return 1;
+        case 8:   // Flowing Water
+        case 9:   // Stationary Water
+        case 18:  // Leaves
+        case 79:  // Ice
+        case 161: // Leaves2
+        case 174: // Packed Ice
+            return 3;
+        default:
+            return 15;
+    }
+}
+
+void recompute_block_light(const std::array<uint8_t, 65536>& blocks,
+                           std::array<uint8_t, 32768>& block_light) {
+    struct Node {
+        uint8_t x;
+        uint8_t y;
+        uint8_t z;
+    };
+    std::array<uint8_t, 65536> levels{};
+    std::vector<Node> queue;
+    queue.reserve(512);
+
+    auto get_block = [&](int x, int y, int z) -> uint8_t {
+        const size_t base = (y >= 128) ? 32768u : 0u;
+        const size_t y_off = static_cast<size_t>(y & 127) * 256u;
+        return blocks[base + y_off + static_cast<size_t>(x * 16 + z)];
+    };
+
+    for (int x = 0; x < 16; ++x) {
+        for (int z = 0; z < 16; ++z) {
+            for (int y = 0; y < 256; ++y) {
+                const uint8_t lum = block_luminance(get_block(x, y, z));
+                if (lum > 0) {
+                    const size_t idx = (static_cast<size_t>(x) * 16u + static_cast<size_t>(z)) * 256u +
+                                       static_cast<size_t>(y);
+                    levels[idx] = lum;
+                    queue.push_back(Node{static_cast<uint8_t>(x), static_cast<uint8_t>(y), static_cast<uint8_t>(z)});
+                }
+            }
+        }
+    }
+
+    static constexpr int kDx[6] = {1, -1, 0, 0, 0, 0};
+    static constexpr int kDy[6] = {0, 0, 1, -1, 0, 0};
+    static constexpr int kDz[6] = {0, 0, 0, 0, 1, -1};
+
+    size_t head = 0;
+    while (head < queue.size()) {
+        const Node cur = queue[head++];
+        const size_t cur_idx = (static_cast<size_t>(cur.x) * 16u + static_cast<size_t>(cur.z)) * 256u +
+                               static_cast<size_t>(cur.y);
+        const uint8_t cur_lvl = levels[cur_idx];
+        if (cur_lvl <= 1) continue;
+
+        for (int dir = 0; dir < 6; ++dir) {
+            const int nx = static_cast<int>(cur.x) + kDx[dir];
+            const int ny = static_cast<int>(cur.y) + kDy[dir];
+            const int nz = static_cast<int>(cur.z) + kDz[dir];
+            if (nx < 0 || nx >= 16 || ny < 0 || ny >= 256 || nz < 0 || nz >= 16) {
+                continue;
+            }
+            const uint8_t att = block_light_attenuation(get_block(nx, ny, nz));
+            if (cur_lvl <= att) continue;
+            const uint8_t next_lvl = static_cast<uint8_t>(cur_lvl - att);
+            const size_t n_idx = (static_cast<size_t>(nx) * 16u + static_cast<size_t>(nz)) * 256u +
+                                 static_cast<size_t>(ny);
+            if (next_lvl > levels[n_idx]) {
+                levels[n_idx] = next_lvl;
+                queue.push_back(Node{static_cast<uint8_t>(nx), static_cast<uint8_t>(ny), static_cast<uint8_t>(nz)});
+            }
+        }
+    }
+
+    for (int x = 0; x < 16; ++x) {
+        for (int z = 0; z < 16; ++z) {
+            const size_t col_base = (static_cast<size_t>(x) * 16u + static_cast<size_t>(z)) * 256u;
+            for (int y = 0; y < 256; ++y) {
+                const uint8_t bfs_lvl = levels[col_base + static_cast<size_t>(y)];
+                const size_t nib_base = (y >= 128) ? 16384u : 0u;
+                const size_t pos = nib_base + static_cast<size_t>((y & 127) * 128) +
+                                   static_cast<size_t>((x * 16 + z) >> 1);
+                const bool high = ((z & 1) != 0);
+                const uint8_t prev = high ? ((block_light[pos] >> 4) & 0x0Fu) : (block_light[pos] & 0x0Fu);
+                const uint8_t merged = std::max(prev, bfs_lvl);
+                if (high) {
+                    block_light[pos] = static_cast<uint8_t>((block_light[pos] & 0x0Fu) | ((merged & 0x0Fu) << 4));
+                } else {
+                    block_light[pos] = static_cast<uint8_t>((block_light[pos] & 0xF0u) | (merged & 0x0Fu));
+                }
+            }
+        }
+    }
+}
+
+void recompute_sky_light(const std::array<uint8_t, 65536>& blocks,
+                         std::array<uint8_t, 32768>& sky_light) {
+    struct Node {
+        uint8_t x;
+        uint8_t y;
+        uint8_t z;
+    };
+    std::array<uint8_t, 65536> levels{};
+    std::vector<Node> queue;
+    queue.reserve(1024);
+
+    auto get_block = [&](int x, int y, int z) -> uint8_t {
+        const size_t base = (y >= 128) ? 32768u : 0u;
+        const size_t y_off = static_cast<size_t>(y & 127) * 256u;
+        return blocks[base + y_off + static_cast<size_t>(x * 16 + z)];
+    };
+
+    for (int x = 0; x < 16; ++x) {
+        for (int z = 0; z < 16; ++z) {
+            const size_t col_base = (static_cast<size_t>(x) * 16u + static_cast<size_t>(z)) * 256u;
+            uint8_t col_lvl = 15;
+            for (int y = 255; y >= 0; --y) {
+                const uint8_t id = get_block(x, y, z);
+                const uint8_t att = block_light_attenuation(id);
+                const uint8_t vert_att = (att == 1) ? 0 : att;
+                if (col_lvl <= vert_att) {
+                    col_lvl = 0;
+                    break;
+                }
+                col_lvl = static_cast<uint8_t>(col_lvl - vert_att);
+                levels[col_base + static_cast<size_t>(y)] = col_lvl;
+                queue.push_back(Node{static_cast<uint8_t>(x), static_cast<uint8_t>(y), static_cast<uint8_t>(z)});
+            }
+        }
+    }
+
+    static constexpr int kDx[6] = {1, -1, 0, 0, 0, 0};
+    static constexpr int kDy[6] = {0, 0, 1, -1, 0, 0};
+    static constexpr int kDz[6] = {0, 0, 0, 0, 1, -1};
+
+    size_t head = 0;
+    while (head < queue.size()) {
+        const Node cur = queue[head++];
+        const size_t cur_idx = (static_cast<size_t>(cur.x) * 16u + static_cast<size_t>(cur.z)) * 256u +
+                               static_cast<size_t>(cur.y);
+        const uint8_t cur_lvl = levels[cur_idx];
+        if (cur_lvl <= 1) continue;
+
+        for (int dir = 0; dir < 6; ++dir) {
+            const int nx = static_cast<int>(cur.x) + kDx[dir];
+            const int ny = static_cast<int>(cur.y) + kDy[dir];
+            const int nz = static_cast<int>(cur.z) + kDz[dir];
+            if (nx < 0 || nx >= 16 || ny < 0 || ny >= 256 || nz < 0 || nz >= 16) {
+                continue;
+            }
+            const uint8_t att = block_light_attenuation(get_block(nx, ny, nz));
+            if (cur_lvl <= att) continue;
+            const uint8_t next_lvl = static_cast<uint8_t>(cur_lvl - att);
+            const size_t n_idx = (static_cast<size_t>(nx) * 16u + static_cast<size_t>(nz)) * 256u +
+                                 static_cast<size_t>(ny);
+            if (next_lvl > levels[n_idx]) {
+                levels[n_idx] = next_lvl;
+                queue.push_back(Node{static_cast<uint8_t>(nx), static_cast<uint8_t>(ny), static_cast<uint8_t>(nz)});
+            }
+        }
+    }
+
+    for (int x = 0; x < 16; ++x) {
+        for (int z = 0; z < 16; ++z) {
+            const size_t col_base = (static_cast<size_t>(x) * 16u + static_cast<size_t>(z)) * 256u;
+            for (int y = 0; y < 256; ++y) {
+                const uint8_t lvl = levels[col_base + static_cast<size_t>(y)];
+                const size_t nib_base = (y >= 128) ? 16384u : 0u;
+                const size_t pos = nib_base + static_cast<size_t>((y & 127) * 128) +
+                                   static_cast<size_t>((x * 16 + z) >> 1);
+                if ((z & 1) != 0) {
+                    sky_light[pos] = static_cast<uint8_t>((sky_light[pos] & 0x0Fu) | ((lvl & 0x0Fu) << 4));
+                } else {
+                    sky_light[pos] = static_cast<uint8_t>((sky_light[pos] & 0xF0u) | (lvl & 0x0Fu));
+                }
+            }
+        }
+    }
 }
 
 } // namespace
@@ -254,6 +513,9 @@ TU17ChunkData convert_anvil_to_tu17(
         }
     }
 
+    recompute_sky_light(tu17.blocks, tu17.sky_light);
+    recompute_block_light(tu17.blocks, tu17.block_light);
+
     for (size_t i = 0; i < 256; ++i) {
         tu17.height_map[i] = static_cast<uint8_t>(anvil.height_map[i] & 0xFF);
     }
@@ -269,17 +531,17 @@ TU17ChunkData convert_anvil_to_tu17(
         const auto converted = legacy_console::convert_entities(anvil.entities);
         tu17.nbt_data.insert_or_assign("Entities", nbt::NbtTag{make_compound_list(converted)});
     } else {
-        tu17.nbt_data.insert_or_assign("Entities", nbt::NbtTag{nbt::NbtList{nbt::TagType::Compound, {}}});
+        tu17.nbt_data.insert_or_assign("Entities", nbt::NbtTag{nbt::NbtList{nbt::TagType::End, {}}});
     }
 
     if (convert_tile_entities) {
         const auto converted = legacy_console::convert_tile_entities(anvil.tile_entities);
         tu17.nbt_data.insert_or_assign("TileEntities", nbt::NbtTag{make_compound_list(converted)});
     } else {
-        tu17.nbt_data.insert_or_assign("TileEntities", nbt::NbtTag{nbt::NbtList{nbt::TagType::Compound, {}}});
+        tu17.nbt_data.insert_or_assign("TileEntities", nbt::NbtTag{nbt::NbtList{nbt::TagType::End, {}}});
     }
 
-    tu17.nbt_data.insert_or_assign("TileTicks", nbt::NbtTag{nbt::NbtList{nbt::TagType::Compound, {}}});
+    tu17.nbt_data.insert_or_assign("TileTicks", nbt::NbtTag{nbt::NbtList{nbt::TagType::End, {}}});
     return tu17;
 }
 
@@ -291,8 +553,14 @@ std::vector<uint8_t> build_tu17_chunk(const TU17ChunkData& chunk) {
     core::write_i16_be(out, static_cast<int16_t>(chunk.version));
     core::write_i32_be(out, chunk.x);
     core::write_i32_be(out, chunk.z);
-    const size_t zero_pad = (chunk.version == TU17Version::Version8) ? 8 : 16;
-    out.insert(out.end(), zero_pad, 0);
+    if (chunk.version == TU17Version::Version8) {
+        out.insert(out.end(), 8, 0);
+    } else {
+        core::write_u32_be(out, 0);
+        core::write_u32_be(out, 100); // LastUpdate
+        core::write_u32_be(out, 0);
+        core::write_u32_be(out, 1);   // InhabitedTime
+    }
 
     // 2. Blocks (lower y=0..127, upper y=128..255)
     (void)write_block_half(chunk.blocks, 0, out);

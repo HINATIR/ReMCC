@@ -1,6 +1,7 @@
 #include "world_converter/legacy_console/console_region.hpp"
 
 #include <algorithm>
+#include <ctime>
 #include <stdexcept>
 
 namespace world_converter::legacy_console {
@@ -89,6 +90,8 @@ void ConsoleRegionWriter::set_chunk(int index, std::vector<uint8_t> payload) {
 std::vector<uint8_t> ConsoleRegionWriter::build() const {
     // 8192-byte region header: 4096-byte location table (sector 0) + 4096-byte timestamp table (sector 1).
     std::vector<uint8_t> out(2 * kSectorBytes, 0);
+    const std::time_t now = std::time(nullptr);
+    const uint32_t ts = (now > 0) ? static_cast<uint32_t>(now) : 1u;
 
     for (size_t i = 0; i < kChunkCount; ++i) {
         const auto& payload = chunks_[i];
@@ -108,6 +111,12 @@ std::vector<uint8_t> ConsoleRegionWriter::build() const {
         out[hdr + 1] = static_cast<uint8_t>((sector_offset >> 8) & 0xFF);
         out[hdr + 2] = static_cast<uint8_t>(sector_offset & 0xFF);
         out[hdr + 3] = sector_count;
+
+        const size_t ts_off = kSectorBytes + i * 4;
+        out[ts_off] = static_cast<uint8_t>((ts >> 24) & 0xFF);
+        out[ts_off + 1] = static_cast<uint8_t>((ts >> 16) & 0xFF);
+        out[ts_off + 2] = static_cast<uint8_t>((ts >> 8) & 0xFF);
+        out[ts_off + 3] = static_cast<uint8_t>(ts & 0xFF);
     }
 
     return out;
