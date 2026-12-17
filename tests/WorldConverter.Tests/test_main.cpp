@@ -440,7 +440,7 @@ void test_entity_and_tile_entity_conversion() {
     item_ent.insert_or_assign("Item", nbt::NbtTag{std::move(dropped_item_inner)});
 
     nbt::NbtCompound unknown_ent;
-    unknown_ent.insert_or_assign("id", nbt::NbtTag{std::string("minecraft:area_effect_cloud")});
+    unknown_ent.insert_or_assign("id", nbt::NbtTag{std::string("minecraft:unknown_entity")});
 
     const auto ents = legacy_console::convert_entities({cow, item_ent, unknown_ent});
     expect_eq(ents.size(), size_t{2}, "Entities filtered to 2 supported");

@@ -4,12 +4,15 @@
 #include <wx/dirdlg.h>
 #include <wx/filedlg.h>
 #include <wx/notebook.h>
+#include <wx/stdpaths.h>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -19,6 +22,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -44,6 +48,163 @@ wxString u8(const char* s) {
 wxString u8(const std::string& s) {
     return wxString::FromUTF8(s.c_str());
 }
+
+wxString path_to_wx(const fs::path& p) {
+    return wxString(p.wstring());
+}
+
+std::string path_to_u8(const fs::path& p) {
+    const auto u8s = p.u8string();
+    return std::string(reinterpret_cast<const char*>(u8s.data()), u8s.size());
+}
+
+fs::path wx_to_path(const wxString& s) {
+    return fs::path(s.ToStdWstring());
+}
+
+fs::path get_gui_config_path() {
+    const wxString exe = wxStandardPaths::Get().GetExecutablePath();
+    if (!exe.empty()) {
+        return wx_to_path(exe).parent_path() / "remcc_config.json";
+    }
+    return fs::current_path() / "remcc_config.json";
+}
+
+std::string json_escape(const std::string& s) {
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (unsigned char c : s) {
+        switch (c) {
+            case '\"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\b': out += "\\b"; break;
+            case '\f': out += "\\f"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    char buf[7];
+                    std::snprintf(buf, sizeof(buf), "\\u%04x", c);
+                    out += buf;
+                } else {
+                    out.push_back(static_cast<char>(c));
+                }
+                break;
+        }
+    }
+    return out;
+}
+
+class SimpleJsonObjectParser {
+public:
+    explicit SimpleJsonObjectParser(std::string src) : src_(std::move(src)) {}
+
+    bool parse(std::unordered_map<std::string, bool>& bools,
+               std::unordered_map<std::string, std::string>& strings,
+               std::unordered_map<std::string, std::vector<std::string>>& arrays) {
+        skip_ws();
+        if (!consume('{')) return false;
+        skip_ws();
+        if (consume('}')) return true;
+        while (true) {
+            skip_ws();
+            std::string key;
+            if (!parse_string(key)) return false;
+            skip_ws();
+            if (!consume(':')) return false;
+            skip_ws();
+            if (peek() == '"') {
+                std::string val;
+                if (!parse_string(val)) return false;
+                strings[key] = std::move(val);
+            } else if (starts_with("true")) {
+                pos_ += 4;
+                bools[key] = true;
+            } else if (starts_with("false")) {
+                pos_ += 5;
+                bools[key] = false;
+            } else if (peek() == '[') {
+                std::vector<std::string> arr;
+                if (!parse_string_array(arr)) return false;
+                arrays[key] = std::move(arr);
+            } else {
+                return false;
+            }
+            skip_ws();
+            if (consume('}')) return true;
+            if (!consume(',')) return false;
+        }
+    }
+
+private:
+    std::string src_;
+    size_t pos_ = 0;
+
+    void skip_ws() {
+        while (pos_ < src_.size() && std::isspace(static_cast<unsigned char>(src_[pos_]))) {
+            ++pos_;
+        }
+    }
+
+    char peek() const { return pos_ < src_.size() ? src_[pos_] : '\0'; }
+
+    bool consume(char ch) {
+        if (pos_ < src_.size() && src_[pos_] == ch) {
+            ++pos_;
+            return true;
+        }
+        return false;
+    }
+
+    bool starts_with(const char* lit) const {
+        const size_t len = std::strlen(lit);
+        return src_.compare(pos_, len, lit) == 0;
+    }
+
+    bool parse_string(std::string& out) {
+        if (!consume('"')) return false;
+        out.clear();
+        while (pos_ < src_.size()) {
+            const char c = src_[pos_++];
+            if (c == '"') return true;
+            if (c == '\\') {
+                if (pos_ >= src_.size()) return false;
+                const char esc = src_[pos_++];
+                switch (esc) {
+                    case '"': out.push_back('"'); break;
+                    case '\\': out.push_back('\\'); break;
+                    case '/': out.push_back('/'); break;
+                    case 'b': out.push_back('\b'); break;
+                    case 'f': out.push_back('\f'); break;
+                    case 'n': out.push_back('\n'); break;
+                    case 'r': out.push_back('\r'); break;
+                    case 't': out.push_back('\t'); break;
+                    default: out.push_back(esc); break;
+                }
+            } else {
+                out.push_back(c);
+            }
+        }
+        return false;
+    }
+
+    bool parse_string_array(std::vector<std::string>& out) {
+        if (!consume('[')) return false;
+        out.clear();
+        skip_ws();
+        if (consume(']')) return true;
+        while (true) {
+            skip_ws();
+            std::string item;
+            if (!parse_string(item)) return false;
+            out.push_back(std::move(item));
+            skip_ws();
+            if (consume(']')) return true;
+            if (!consume(',')) return false;
+        }
+    }
+};
 
 struct BlockCatalogEntry {
     int id;
@@ -404,7 +565,7 @@ std::vector<DiscoveredWorld> discover_je_worlds() {
         for (const auto& entry : fs::directory_iterator(saves_dir, ec)) {
             if (entry.is_directory(ec) && fs::is_regular_file(entry.path() / "level.dat", ec)) {
                 worlds.push_back(DiscoveredWorld{
-                    entry.path().filename().string(),
+                    path_to_u8(entry.path().filename()),
                     entry.path()});
             }
         }
@@ -418,13 +579,13 @@ std::vector<DiscoveredWorld> discover_je_worlds() {
 std::vector<uint8_t> read_file_bytes(const fs::path& path) {
     std::ifstream ifs(path, std::ios::binary | std::ios::ate);
     if (!ifs) {
-        throw std::runtime_error("ファイルを開けません: " + path.string());
+        throw std::runtime_error("ファイルを開けません: " + path_to_u8(path));
     }
     const std::streamsize size = ifs.tellg();
     ifs.seekg(0, std::ios::beg);
     std::vector<uint8_t> buf(static_cast<size_t>(size));
     if (size > 0 && !ifs.read(reinterpret_cast<char*>(buf.data()), size)) {
-        throw std::runtime_error("ファイルの読み込みに失敗しました: " + path.string());
+        throw std::runtime_error("ファイルの読み込みに失敗しました: " + path_to_u8(path));
     }
     return buf;
 }
@@ -435,13 +596,13 @@ void write_file_bytes(const fs::path& path, const std::vector<uint8_t>& bytes) {
     }
     std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
     if (!ofs) {
-        throw std::runtime_error("出力ファイルを作成できません: " + path.string());
+        throw std::runtime_error("出力ファイルを作成できません: " + path_to_u8(path));
     }
     if (!bytes.empty()) {
         ofs.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     }
     if (!ofs) {
-        throw std::runtime_error("出力ファイルの書き込みに失敗しました: " + path.string());
+        throw std::runtime_error("出力ファイルの書き込みに失敗しました: " + path_to_u8(path));
     }
 }
 
@@ -488,7 +649,7 @@ ConversionResult run_conversion(const GuiConversionConfig& cfg,
         world_converter::java::JavaWorldDirectory world(cfg.java_dir);
         if (!world.is_valid()) {
             throw std::runtime_error("有効な Java ワールドフォルダではありません (level.dat が見つかりません): " +
-                                     cfg.java_dir.string());
+                                     path_to_u8(cfg.java_dir));
         }
 
         const auto java_level_doc = world.read_and_validate_level_dat();
@@ -670,7 +831,7 @@ ConversionResult run_conversion(const GuiConversionConfig& cfg,
             }
         }
         if (ext_meta.save_title.empty()) {
-            ext_meta.save_title = cfg.java_dir.filename().string();
+            ext_meta.save_title = path_to_u8(cfg.java_dir.filename());
         }
         auto host_opts = cfg.host_options;
         host_opts.world_size = cfg.new_gen ? 1 : 0;
@@ -694,8 +855,8 @@ ConversionResult run_conversion(const GuiConversionConfig& cfg,
 
         std::ostringstream oss;
         oss << "変換完了!\n"
-            << "  出力先: " << cfg.out_path.string() << "\n"
-            << "  出力先 (.ext): " << ext_path.string() << " (" << ext_bytes.size() << " bytes)\n"
+            << "  出力先: " << path_to_u8(cfg.out_path) << "\n"
+            << "  出力先 (.ext): " << path_to_u8(ext_path) << " (" << ext_bytes.size() << " bytes)\n"
             << "  変換チャンク数: " << converted_chunks << "\n"
             << "  欠損チャンク数: " << missing_chunks << "\n"
             << "  コンテナ内ファイル数: " << out_container.files().size() << "\n"
@@ -848,7 +1009,7 @@ public:
         auto* out_dir_row = new wxBoxSizer(wxHORIZONTAL);
         out_dir_row->Add(new wxStaticText(panel, wxID_ANY, u8("出力先フォルダ:")),
                          0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
-        out_dir_ctrl_ = new wxTextCtrl(panel, wxID_ANY, u8((fs::current_path() / "output").string()));
+        out_dir_ctrl_ = new wxTextCtrl(panel, wxID_ANY, path_to_wx(fs::current_path() / "output"));
         out_dir_row->Add(out_dir_ctrl_, 1, wxEXPAND | wxRIGHT, 6);
         auto* btn_browse_out = new wxButton(panel, wxID_ANY, u8("フォルダを選択..."));
         out_dir_row->Add(btn_browse_out, 0);
@@ -1000,7 +1161,7 @@ public:
         saved_choice_->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent&) {
             const int idx = saved_choice_->GetSelection();
             if (idx != wxNOT_FOUND && static_cast<size_t>(idx) < worlds_.size()) {
-                java_dir_ctrl_->SetValue(u8(worlds_[static_cast<size_t>(idx)].path.string()));
+                java_dir_ctrl_->SetValue(path_to_wx(worlds_[static_cast<size_t>(idx)].path));
                 load_world_settings_from_je(worlds_[static_cast<size_t>(idx)].path);
             }
         });
@@ -1008,7 +1169,7 @@ public:
             wxDirDialog dlg(this, u8("Java Edition ワールドフォルダを選択"));
             if (dlg.ShowModal() == wxID_OK) {
                 java_dir_ctrl_->SetValue(dlg.GetPath());
-                load_world_settings_from_je(fs::path(std::string(dlg.GetPath().ToUTF8().data())));
+                load_world_settings_from_je(wx_to_path(dlg.GetPath()));
             }
         });
         btn_add_rule->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { add_rule_from_combos(); });
@@ -1034,9 +1195,84 @@ public:
         run_btn_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { start_conversion(); });
 
         refresh_saved_worlds();
+        load_gui_options();
+        Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent& ev) {
+            save_gui_options();
+            ev.Skip();
+        });
     }
 
 private:
+    void save_gui_options() {
+        try {
+            std::ostringstream oss;
+            oss << "{\n"
+                << "  \"out_dir\": \"" << json_escape(path_to_u8(wx_to_path(out_dir_ctrl_->GetValue()))) << "\",\n"
+                << "  \"convert_overworld\": " << (chk_dim_overworld_->GetValue() ? "true" : "false") << ",\n"
+                << "  \"convert_nether\": " << (chk_dim_nether_->GetValue() ? "true" : "false") << ",\n"
+                << "  \"convert_the_end\": " << (chk_dim_end_->GetValue() ? "true" : "false") << ",\n"
+                << "  \"convert_entities\": " << (chk_entities_->GetValue() ? "true" : "false") << ",\n"
+                << "  \"convert_tile_entities\": " << (chk_tile_entities_->GetValue() ? "true" : "false") << ",\n"
+                << "  \"replace_biome\": " << (chk_replace_biome_->GetValue() ? "true" : "false") << ",\n"
+                << "  \"biome\": \"" << json_escape(std::string(biome_combo_->GetValue().ToUTF8().data())) << "\",\n"
+                << "  \"replace_blocks\": " << (chk_replace_blocks_->GetValue() ? "true" : "false") << ",\n"
+                << "  \"block_rules\": [";
+            for (size_t i = 0; i < rule_specs_.size(); ++i) {
+                if (i > 0) oss << ", ";
+                oss << "\"" << json_escape(rule_specs_[i]) << "\"";
+            }
+            oss << "]\n}\n";
+
+            const std::string text = oss.str();
+            const std::vector<uint8_t> bytes(text.begin(), text.end());
+            write_file_bytes(get_gui_config_path(), bytes);
+        } catch (...) {
+        }
+    }
+
+    void load_gui_options() {
+        try {
+            const fs::path cfg_path = get_gui_config_path();
+            std::error_code ec;
+            if (!fs::is_regular_file(cfg_path, ec)) {
+                return;
+            }
+            const auto bytes = read_file_bytes(cfg_path);
+            std::unordered_map<std::string, bool> bools;
+            std::unordered_map<std::string, std::string> strings;
+            std::unordered_map<std::string, std::vector<std::string>> arrays;
+            SimpleJsonObjectParser parser(std::string(bytes.begin(), bytes.end()));
+            if (!parser.parse(bools, strings, arrays)) {
+                return;
+            }
+
+            if (auto it = bools.find("convert_overworld"); it != bools.end()) chk_dim_overworld_->SetValue(it->second);
+            if (auto it = bools.find("convert_nether"); it != bools.end()) chk_dim_nether_->SetValue(it->second);
+            if (auto it = bools.find("convert_the_end"); it != bools.end()) chk_dim_end_->SetValue(it->second);
+            if (auto it = bools.find("convert_entities"); it != bools.end()) chk_entities_->SetValue(it->second);
+            if (auto it = bools.find("convert_tile_entities"); it != bools.end()) chk_tile_entities_->SetValue(it->second);
+            if (auto it = bools.find("replace_biome"); it != bools.end()) chk_replace_biome_->SetValue(it->second);
+            if (auto it = bools.find("replace_blocks"); it != bools.end()) chk_replace_blocks_->SetValue(it->second);
+
+            if (auto it = strings.find("biome"); it != strings.end() && !it->second.empty()) {
+                biome_combo_->SetValue(u8(it->second));
+            }
+            if (auto it = strings.find("out_dir"); it != strings.end() && !it->second.empty()) {
+                out_dir_ctrl_->SetValue(u8(it->second));
+            }
+            if (auto it = arrays.find("block_rules"); it != arrays.end()) {
+                rule_specs_.clear();
+                rules_list_->Clear();
+                for (const auto& spec : it->second) {
+                    try {
+                        add_rule_spec(spec);
+                    } catch (...) {
+                    }
+                }
+            }
+        } catch (...) {
+        }
+    }
     void reset_default_rules() {
         rule_specs_.clear();
         rules_list_->Clear();
@@ -1131,7 +1367,7 @@ private:
         const fs::path icon_path = world_dir / "icon.png";
         std::error_code ec;
         if (fs::is_regular_file(icon_path, ec)) {
-            wxImage img(u8(icon_path.string()), wxBITMAP_TYPE_PNG);
+            wxImage img(path_to_wx(icon_path), wxBITMAP_TYPE_PNG);
             if (img.IsOk()) {
                 img.Rescale(24, 24, wxIMAGE_QUALITY_HIGH);
                 return wxBitmap(img);
@@ -1165,32 +1401,30 @@ private:
         }
         if (!worlds_.empty()) {
             saved_choice_->SetSelection(0);
-            java_dir_ctrl_->SetValue(u8(worlds_[0].path.string()));
+            java_dir_ctrl_->SetValue(path_to_wx(worlds_[0].path));
             load_world_settings_from_je(worlds_[0].path);
         }
     }
 
     void start_conversion() {
-        const std::string java_dir = java_dir_ctrl_->GetValue().ToUTF8().data();
-        const std::string out_dir = out_dir_ctrl_->GetValue().ToUTF8().data();
-        std::string out_name = out_name_ctrl_->GetValue().Trim(true).Trim(false).ToUTF8().data();
-        if (java_dir.empty() || out_dir.empty()) {
+        const wxString java_dir_wx = java_dir_ctrl_->GetValue();
+        const wxString out_dir_wx = out_dir_ctrl_->GetValue();
+        const wxString out_name_wx = out_name_ctrl_->GetValue().Trim(true).Trim(false);
+        if (java_dir_wx.empty() || out_dir_wx.empty()) {
             wxMessageBox(u8("変換元ワールドフォルダと出力先フォルダを指定してください。"),
                          u8("入力不足"), wxOK | wxICON_WARNING, this);
             return;
         }
 
-        const fs::path java_path(java_dir);
-        if (out_name.empty()) {
-            out_name = java_path.filename().string();
-            if (out_name.empty()) {
-                out_name = "converted_wiiu";
-            }
+        const fs::path java_path = wx_to_path(java_dir_wx);
+        fs::path out_name_path = out_name_wx.empty() ? java_path.filename() : wx_to_path(out_name_wx);
+        if (out_name_path.empty()) {
+            out_name_path = "converted_wiiu";
         }
 
         GuiConversionConfig cfg;
         cfg.java_dir = java_path;
-        cfg.out_path = fs::path(out_dir) / fs::path(out_name);
+        cfg.out_path = wx_to_path(out_dir_wx) / out_name_path;
         cfg.convert_overworld = chk_dim_overworld_->GetValue();
         cfg.convert_nether = chk_dim_nether_->GetValue();
         cfg.convert_the_end = chk_dim_end_->GetValue();
@@ -1255,8 +1489,9 @@ private:
             return;
         }
 
+        save_gui_options();
         run_btn_->Disable();
-        append_log("変換を開始します: " + cfg.java_dir.string() + " -> " + cfg.out_path.string());
+        append_log("変換を開始します: " + path_to_u8(cfg.java_dir) + " -> " + path_to_u8(cfg.out_path));
 
         std::thread([this, cfg]() {
             auto log_cb = [this](const std::string& msg) {
